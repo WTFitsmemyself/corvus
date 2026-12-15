@@ -123,12 +123,12 @@ rules and attack-pattern blocking still apply to the paths you list; see
 [Paths without sign-in](../security/login-page.md#paths-without-sign-in).
 
 A public status page is harder to keep open behind a **Login page**. `/status/<slug>` is a
-page a browser opens, but it loads its data and images from `/assets/`, `/api/status-page/`
-and `/upload/` as well, and a wildcard entry for those three is broad. Try it before you
-rely on it: open the status page from outside your network with the Login page on, and
-watch the browser's network tab for `401` responses. If the page only works with more
-entries than you want to open, give public status pages a host of their own without a
-**Login page**, and keep the Login page on the dashboard's domain.
+page a browser opens, but it also loads its data from `/api/status-page/`, its images from
+`/upload/` and the compiled assets of the dashboard, and a wildcard entry for those is
+broad. Try it before you rely on it: open the status page from outside your network with
+the Login page on, and watch the browser's network tab for `401` responses. If the page
+only works with more entries than you want to open, give public status pages a host of
+their own without a **Login page**, and keep the Login page on the dashboard's domain.
 
 ## 5. Let Uptime Kuma's checks through to your other hosts { #monitoring-other-hosts }
 
