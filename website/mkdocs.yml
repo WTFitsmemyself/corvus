@@ -128,6 +128,7 @@ nav:
       - Vaultwarden behind Corvus: guides/vaultwarden.md
       - Immich behind Corvus: guides/immich.md
       - n8n behind Corvus: guides/n8n.md
+      - Uptime Kuma behind Corvus: guides/uptime-kuma.md
       - Corvus behind a Cloudflare Tunnel: guides/cloudflare-tunnel.md
   - Compare:
       - Overview: compare/index.md
