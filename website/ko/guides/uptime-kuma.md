@@ -10,6 +10,14 @@ Uptime Kuma는 Corvus와 두 지점에서 만납니다. 대시보드 자체는 �
 설정이 남의 요청에 적용되듯 내 모니터에도 그대로 적용됩니다. 이 페이지는 두 방향을 모두
 다루어, 대시보드는 계속 열려 있고 내 모니터는 챌린지나 차단에 걸리지 않게 합니다.
 
+!!! note "실제로 돌려 보고 확인한 내용"
+    아래의 대시보드, 방문자 주소, 두 경로는 **Uptime Kuma 2.5.13**
+    (`louislam/uptime-kuma:2`,
+    `sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e`)을
+    Corvus 1.10.15 뒤에 두고 2026-12-16에, 그리고 4절의 공개 호스트 경로를 2026-12-18에
+    시험한 결과입니다. 게이트웨이는 컨테이너 이름으로 닿는 Docker 네트워크에 두었습니다.
+    소스를 읽어 짐작한 것이 아니라 그 실행이 돌려준 값입니다.
+
 ## 1. 프록시 호스트 추가하기 { #add-the-proxy-host }
 
 Uptime Kuma에는 `status.example.com` 같은 전용 서브도메인을 주세요. Uptime Kuma는 하위
@@ -60,10 +68,14 @@ networks:
   읽기·쓰기 타임아웃을 60초에서 **1시간**으로 늘립니다. 조용한 대시보드 연결이 1분마다
   끊기지 않습니다([전달 대상](../proxy/proxy-hosts.md#forward-target) 참고).
 
-Socket.IO 클라이언트는 HTTP 롱 폴링으로 시작해 나중에 WebSocket으로 올라가므로,
-**WebSocket 지원**을 꺼 두어도 대시보드는 대개 그대로 동작합니다. 브라우저의 네트워크 탭을
-열어 확인해 보세요. 갱신 하나하나가 별도 HTTP 요청이 되어, 페이지를 켜 둔 동안 수백 건이
-쌓이고, 그 요청 전부가 호스트에 설정한 **Rate Limit 정책**에 잡힙니다.
+Socket.IO 클라이언트는 HTTP 롱 폴링으로 시작해 나중에 WebSocket으로 올라갑니다.
+**WebSocket 지원**을 꺼 두면 끊기는 것은 대시보드가 아니라 이 업그레이드입니다. 시험에서
+`/socket.io/?EIO=4&transport=websocket` 핸드셰이크는 설정이 켜져 있을 때 `101 Switching
+Protocols`로 답했고, 꺼져 있을 때는 Corvus가 업그레이드 헤더를 빼고 넘겨 Uptime Kuma가
+`{"code":3,"message":"Bad request"}`와 함께 `400`으로 답했습니다. 브라우저의 WebSocket은
+오류로 닫히고 Socket.IO는 폴링으로 내려앉습니다. 대시보드는 새로고침 없이 계속 갱신되지만,
+갱신 하나하나가 별도 HTTP 요청이 되고(페이지를 연 뒤 6초 동안 열한 건), 그 요청 전부가
+호스트에 설정한 **Rate Limit 정책**에 잡힙니다.
 
 요청이 도착한 호스트와 브라우저가 보낸 `Origin` 헤더가 다르면 Uptime Kuma 서버는
 *"Origin (...) does not match host (...)"* 를 남기고 연결을 거부합니다. Corvus 뒤에서는 이
@@ -80,8 +92,16 @@ Uptime Kuma에 있습니다.
   Kuma는 `X-Forwarded-For`의 첫 번째 값을 방문자 주소로 읽고, 로그에 Corvus 컨테이너가 아닌
   실제 방문자가 남습니다. Corvus는 `X-Forwarded-For`를 검증된 단일 방문자 IP로 덮어쓰므로 첫
   번째 값이 곧 맞는 값입니다
-  ([서비스가 받는 헤더](../proxy/proxy-hosts.md#what-your-service-receives) 참고). 꺼 두면
-  로그의 모든 항목이 게이트웨이의 Docker 주소로 표시됩니다.
+  ([서비스가 받는 헤더](../proxy/proxy-hosts.md#what-your-service-receives) 참고).
+  설정이 실제로 먹었는지는 주소 모양이 아니라 두 로그를 맞대어 보는 일입니다.
+  [트래픽 관제](../operations/traffic.md)에서 그 요청에 대해 Corvus가 기록한 주소와,
+  Uptime Kuma가 같은 요청에 남긴 주소를 비교하세요. 그렇게 재어 보면, 같은 클라이언트가
+  보낸 요청 하나씩에 대해 **Trust Proxy**가 켜져 있을 때 Uptime Kuma는 `IP = 172.21.0.1`을
+  남겼고 Corvus도 그 요청에 `172.21.0.1`을 기록했습니다. 꺼져 있을 때 Uptime Kuma는
+  `IP = 172.21.0.3`, 즉 Corvus 컨테이너로 남겼지만 Corvus는 여전히 `172.21.0.1`을
+  기록했습니다. 두 주소 모두 `172.`로 시작하므로 접두사만으로는 어느 쪽도 가릴 수 없고,
+  두 값을 함께 봐야 합니다. `172.21.0.1`이 Docker 호스트 게이트웨이인 것은 그 클라이언트가
+  Docker 호스트에서 돌았기 때문이며, 다른 곳에서 온 방문자는 자기 주소로 나타납니다.
 - **설정 → General → Primary Base URL**을 `https://status.example.com`으로 둡니다. 그러면
   알림에 들어가는 링크와 Uptime Kuma가 페이지에 넣는 주소가 `http://localhost:3001` 대신 공개
   주소를 가리킵니다.
@@ -116,13 +136,63 @@ Uptime Kuma는 HTTP 요청이 아니라 WebSocket으로 로그인합니다. 그�
 보안 규칙, 공격 패턴 차단은 그대로 적용됩니다
 ([로그인 없이 열 경로](../security/login-page.md#paths-without-sign-in) 참고).
 
-공개 상태 페이지는 **로그인 페이지** 뒤에서 열어 두기가 더 까다롭습니다. `/status/<slug>`는
-브라우저가 여는 페이지이지만, 데이터를 `/api/status-page/`에서, 이미지를 `/upload/`에서,
-그리고 대시보드가 쓰는 빌드 결과물에서 따로 받아 오며, 이것들을 통째로 여는 항목은 범위가
-넓습니다. 그대로 믿기 전에 시험해 보세요. 로그인 페이지를 켠 상태로 외부에서 상태 페이지를
-열고, 브라우저 네트워크 탭에서 `401` 응답을 확인하면 됩니다. 원하는 것보다 많은 경로를 열어야만
-페이지가 뜬다면, 공개 상태 페이지에는 **로그인 페이지**가 없는 전용 호스트를 주고 로그인
-페이지는 대시보드 도메인에만 두세요.
+시험에서 푸시 경로는 정확히 그대로 동작했습니다. 목록에 `/api/push/`가 있으면
+`/api/push/<토큰>?status=up`을 호출한 `curl`이 `200 {"ok":true}`로 답하고 모니터가 업으로
+바뀌었습니다. 그 항목을 빼면 같은 호출이 `401 {"error":"login_required"}`로 답했습니다.
+
+같은 **로그인 페이지** 뒤에서 공개 상태 페이지도 동작하지만, 그 페이지가 불러오는 경로를
+전부 열어야만 합니다. `/api/push/`만 예외로 둔 상태에서는 세션이 없는 방문자에게 페이지가
+죽어 있고, 모든 부분이 `401`로 답합니다.
+
+| 요청 | 세션 없이 |
+|---|---|
+| `/status/<slug>` | `401` |
+| `/api/status-page/<slug>` | `401` |
+| `/api/status-page/heartbeat/<slug>` | `401` |
+| `/api/status-page/<slug>/manifest.json` | `401` |
+| `/assets/…` (대시보드가 쓰는 JS와 CSS) | `401` |
+| `/icon.svg`, `/apple-touch-icon.png`, `/favicon.ico` | `401` |
+| `/dashboard` | `401` |
+
+`/api/push/` 옆에 다음 일곱 항목을 추가하고 **저장 및 배포**를 누르면, 세션 없는 브라우저에도
+상태 페이지가 뜨고 `/dashboard`와 `/api/badge/`는 로그인 페이지 뒤에 남습니다.
+
+```text
+/api/push/
+/status/
+/api/status-page/
+/assets/
+/upload/
+/icon.svg
+/apple-touch-icon.png
+/favicon.ico
+```
+
+20개 중 8개를 쓰는 셈이고, 이렇게 하면 공개하는 모든 상태 페이지에 대해 `/assets/`,
+`/upload/`, `/api/status-page/`가 열립니다. 대시보드가 스스로 불러오는 정적 파일까지
+포함됩니다. 페이지가 공개된 뒤에는 그중 비밀인 것이 없지만, 일부러 세워 둔 문에 넓은 구멍을
+내는 일입니다.
+
+같은 시험에서 더 단순한 방법은 공개 페이지용 프록시 호스트를 하나 더 두고 **로그인 페이지**를
+켜지 않는 것입니다. 대시보드는 자기 도메인에서 로그인 페이지 뒤에 두고, `status.example.com`은
+`uptime-kuma:3001`을 그대로 가리킵니다. 상태 페이지용 예외 경로가 아예 필요 없습니다. 다만 이
+호스트가 대시보드를 보호하지는 않습니다. 같은 `uptime-kuma:3001`으로 넘기므로 대시보드가 쓰는
+모든 경로가 공개 호스트 이름으로도 닿습니다. 로그인 페이지가 없는 그 호스트로 같은 인스턴스에
+요청해 본 결과입니다.
+
+| 공개 호스트로 보낸 요청 | 응답 |
+|---|---|
+| `/dashboard` | `200`, Uptime Kuma 자신의 HTML |
+| `/socket.io/?EIO=4&transport=polling` | `200`, Socket.IO 세션 발급 |
+| `/socket.io/?EIO=4&transport=websocket` | `101 Switching Protocols` |
+
+같은 세 요청을 **로그인 페이지**가 붙은 호스트로 보내면 Corvus가 `401
+{"error":"login_required"}`로 답합니다. 공개 호스트에서 문은 Uptime Kuma 자신의 로그인입니다.
+그 Socket.IO 세션으로 틀린 비밀번호를 보내면 `{"ok":false,"msg":"authIncorrectCreds"}`,
+맞는 비밀번호는 로그인에 성공했습니다. 그러니 공개 호스트는 공개된 대시보드로 취급하세요.
+**Two Factor Authentication**을 켜고 긴 비밀번호를 쓰고, 호스트를 나눈 것 자체를 보호로
+여기지 마세요. 호스트를 둘로 나누는 이유는 경로 여덟 개를 열지 않고 상태 페이지를 공개하려는
+것이지, 대시보드를 숨기려는 것이 아닙니다.
 
 ## 5. Uptime Kuma의 점검을 다른 호스트까지 통과시키기 { #monitoring-other-hosts }
 
@@ -173,9 +243,13 @@ Corvus 쪽에서 보면 평범한 방문자이고, 일부 보호 기능은 그�
 로컬 네트워크 밖(예: 모바일 데이터)에서 확인합니다.
 
 - `https://status.example.com/`에서 대시보드가 열리고, 지켜보는 동안 모니터의 응답 시간
-  그래프가 새로고침 없이 갱신됩니다.
-- Uptime Kuma 이벤트 로그에 방금 연결한 내 공인 IP가 남습니다. `172.x` 주소가 보이면
-  **Trust Proxy**가 아직 꺼져 있습니다.
+  그래프가 새로고침 없이 갱신됩니다. **WebSocket 지원**이 켜져 있든 꺼져 있든 마찬가지이며,
+  꺼져 있을 때는 브라우저 네트워크 탭에 연결 하나 대신 `socket.io` 폴링 요청이 길게 이어집니다.
+- Uptime Kuma 이벤트 로그에 남은 주소가, 같은 요청에 대해
+  [트래픽 관제](../operations/traffic.md)가 기록한 주소와 같습니다. 대신 Corvus 컨테이너의
+  주소가 보이면(시험에서는 Corvus가 `172.21.0.1`을 기록한 요청에 `172.21.0.3`) **Trust
+  Proxy**가 아직 꺼져 있습니다. `172.` 접두사로 판단하지 마세요. `172.`로 시작하는 주소는
+  둘 중 어느 쪽일 수도 있습니다.
 - `curl`로 푸시 URL을 호출하면 해당 모니터가 초록색으로 바뀝니다.
 
   ```bash

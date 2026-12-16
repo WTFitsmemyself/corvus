@@ -11,6 +11,14 @@ protection on those hosts applies to your monitor like it applies to anyone else
 page covers both, so that the dashboard stays reachable and your own monitor does not get
 challenged or banned.
 
+!!! note "Checked against a running instance"
+    The dashboard, the visitor address and the two paths below were tested against
+    **Uptime Kuma 2.5.13** (`louislam/uptime-kuma:2`,
+    `sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e`) behind
+    Corvus 1.10.15 on 2026-12-16, and the public-host routes in section 4 on 2026-12-18, on
+    a Docker network the gateway reaches by container name. What follows is what those runs
+    returned, not what the source implies.
+
 ## 1. Add the proxy host { #add-the-proxy-host }
 
 Give Uptime Kuma its own subdomain such as `status.example.com`. Uptime Kuma does not
@@ -64,11 +72,14 @@ event log and the heartbeat chart all arrive over the same connection.
   connection is not cut every minute. See
   [Forward target](../proxy/proxy-hosts.md#forward-target).
 
-The Socket.IO client starts on HTTP long polling and upgrades to WebSocket afterwards, so
-with **WebSocket support** off the dashboard usually still works. Open the browser's
-network tab and watch it: every update becomes its own HTTP request, hundreds of them
-while the page stays open, and each one counts toward a **Rate limit policy** set on the
-host.
+The Socket.IO client starts on HTTP long polling and upgrades to WebSocket afterwards, and
+with **WebSocket support** off it is the upgrade that breaks, not the dashboard. In the test
+run, a handshake to `/socket.io/?EIO=4&transport=websocket` answered `101 Switching
+Protocols` with the setting on; with it off, Corvus dropped the upgrade headers and Uptime
+Kuma answered `400` with `{"code":3,"message":"Bad request"}`, the browser's WebSocket
+closed with an error, and Socket.IO fell back to polling. The dashboard kept updating
+without a reload, but every update became its own HTTP request — eleven in the first six
+seconds of a page load — and each one counts toward a **Rate limit policy** set on the host.
 
 Uptime Kuma's server logs *"Origin (...) does not match host (...)"* and refuses the
 connection when the browser's `Origin` header names a different host than the one the
@@ -86,7 +97,15 @@ Two settings make Uptime Kuma work behind a proxy. Both are in Uptime Kuma, not 
   `X-Forwarded-For` with the single verified visitor IP, so the first entry is the right
   one; see
   [What your service receives](../proxy/proxy-hosts.md#what-your-service-receives).
-  Leave it off and every entry in the log is the Docker address of the gateway.
+  Whether the flag took effect is a comparison of two logs, not the shape of an address. Take
+  the address Corvus records for a request in the [Traffic monitor](../operations/traffic.md)
+  and the address Uptime Kuma logs for that same request. Measured that way, one request
+  each from the same client: with **Trust Proxy** on, Uptime Kuma logged `IP = 172.21.0.1`
+  and Corvus recorded `172.21.0.1` for it; with it off, Uptime Kuma logged `IP = 172.21.0.3`,
+  the Corvus container, while Corvus still recorded `172.21.0.1`. Both addresses start with
+  `172.`, so the prefix alone proves nothing either way — only the pair does.
+  `172.21.0.1` was the Docker host gateway because that client ran on the Docker host; a
+  visitor from elsewhere shows up with their own address.
 - **Settings → General → Primary Base URL** → `https://status.example.com`. Notification
   links and the addresses Uptime Kuma puts on its pages then point at the public address
   instead of `http://localhost:3001`.
@@ -122,13 +141,64 @@ entry matches the start of the path as text, so end a prefix with `/`. Bans, sec
 rules and attack-pattern blocking still apply to the paths you list; see
 [Paths without sign-in](../security/login-page.md#paths-without-sign-in).
 
-A public status page is harder to keep open behind a **Login page**. `/status/<slug>` is a
-page a browser opens, but it also loads its data from `/api/status-page/`, its images from
-`/upload/` and the compiled assets of the dashboard, and a wildcard entry for those is
-broad. Try it before you rely on it: open the status page from outside your network with
-the Login page on, and watch the browser's network tab for `401` responses. If the page
-only works with more entries than you want to open, give public status pages a host of
-their own without a **Login page**, and keep the Login page on the dashboard's domain.
+In the test run the push path behaved exactly like that: with `/api/push/` in the list a
+`curl` to `/api/push/<token>?status=up` answered `200 {"ok":true}` and the monitor went up;
+with the entry removed, the same call answered `401 {"error":"login_required"}`.
+
+A public status page behind the same **Login page** also works, but only once every path it
+loads is open. With only `/api/push/` exempt, the page is dead for a visitor without a
+session — every part answers `401`:
+
+| Request | Without a session |
+|---|---|
+| `/status/<slug>` | `401` |
+| `/api/status-page/<slug>` | `401` |
+| `/api/status-page/heartbeat/<slug>` | `401` |
+| `/api/status-page/<slug>/manifest.json` | `401` |
+| `/assets/…` (the dashboard's own JS and CSS) | `401` |
+| `/icon.svg`, `/apple-touch-icon.png`, `/favicon.ico` | `401` |
+| `/dashboard` | `401` |
+
+Add these seven entries next to `/api/push/`, click **Save & deploy**, and the status page
+renders for an anonymous browser while `/dashboard` and `/api/badge/` stay behind the login
+page:
+
+```text
+/api/push/
+/status/
+/api/status-page/
+/assets/
+/upload/
+/icon.svg
+/apple-touch-icon.png
+/favicon.ico
+```
+
+That is eight entries out of twenty, and it opens `/assets/`, `/upload/` and
+`/api/status-page/` for every status page you publish, including the static files the
+dashboard itself loads. None of that is secret once a page is public, but it is a wide hole
+in a gate you put there on purpose.
+
+The simpler arrangement is a second proxy host for the public pages with no **Login page**:
+`status.example.com` → `uptime-kuma:3001`, next to the dashboard on its own name behind the
+Login page. It needs no exempted path for the status page at all. It does not protect the
+dashboard: the second host forwards to the same `uptime-kuma:3001`, so every route the
+dashboard uses is reachable through the public hostname too. Measured on the same instance,
+through the host without a Login page:
+
+| Request on the public host | Result |
+|---|---|
+| `/dashboard` | `200`, Uptime Kuma's own HTML |
+| `/socket.io/?EIO=4&transport=polling` | `200` with a Socket.IO session |
+| `/socket.io/?EIO=4&transport=websocket` | `101 Switching Protocols` |
+
+The same three requests on the host with the **Login page** answered `401
+{"error":"login_required"}` from Corvus instead. Through the public host the gate is Uptime
+Kuma's own sign-in: over that Socket.IO session a wrong password answered
+`{"ok":false,"msg":"authIncorrectCreds"}` and the right one signed in. So treat the public
+host as a public dashboard — turn on **Two Factor Authentication**, use a long password, and
+do not count the separate hostname as protection. Use the two-host arrangement to keep the
+status page public without exempting eight paths, not to hide the dashboard.
 
 ## 5. Let Uptime Kuma's checks through to your other hosts { #monitoring-other-hosts }
 
@@ -185,9 +255,14 @@ count — attack blocking, rules and rate limits still apply, which is what you 
 Test from outside your local network (for example, mobile data):
 
 - `https://status.example.com/` loads the dashboard, and a monitor's heartbeat chart
-  updates without a reload while you watch it.
-- Uptime Kuma's event log shows your public IP address for the connection you just made.
-  If it shows a `172.x` address, **Trust Proxy** is still off.
+  updates without a reload while you watch it. That holds with **WebSocket support** on and
+  off; with it off, the browser's network tab shows a long stream of `socket.io` polling
+  requests instead of one connection.
+- Uptime Kuma's event log shows the same address for the connection you just made as the
+  [Traffic monitor](../operations/traffic.md) recorded for that request. If it shows the
+  Corvus container's address instead (in the test run `172.21.0.3` while Corvus recorded
+  `172.21.0.1`), **Trust Proxy** is still off. Do not go by the `172.` prefix: an address
+  that starts with `172.` can be either one.
 - A push URL called with `curl` turns its monitor green:
 
   ```bash
