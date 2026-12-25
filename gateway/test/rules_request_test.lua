@@ -1289,6 +1289,43 @@ request({ uri = "/app", cookies = { __corvus_login = other } })
 rules.rewrite(5)
 eq(ngx.status, 401, "sign-out without corvus-control: refused by this gateway")
 
+-- ---------------------------------------------------------------- login page: $corvus_why
+
+-- Every answer on /__corvus/login and /__corvus/logout comes from this gateway, so the
+-- request log has to say so (#1128): without a value the console blames the backend for a
+-- 401 or 403, and reads a 429 as the client's inspection budget. The answers that let the
+-- request through leave $corvus_why empty, the same way a passed request does.
+local totp_args =
+  { username = "alice", step = "step-1", code = "000000", csrf = login.make_form(6, "app.example", form_nonce, now) }
+local totp_wrong = { result = "totp", event = "login_failed", step = "step-1" }
+for _, c in ipairs({
+  { "wrong PIN (401)", 5, { secret = "0000" }, { result = "fail", event = "login_failed" }, nil, "login" },
+  { "wrong second-step code (401)", 6, totp_args, totp_wrong, nil, "login" },
+  { "rate-limited sign-in (429)", 5, { secret = "0000" }, { result = "limited", retry_after = 1 }, nil, "login" },
+  { "sign-in unavailable (503)", 5, { secret = "0000" }, { result = "unavailable" }, nil, "login" },
+  { "corvus-control not answering (503)", 5, { secret = "1234" }, nil, { status = 502 }, "login" },
+  { "expired form (403)", 5, { secret = "1234", csrf = "k1.bad" }, nil, nil, "login" },
+  { "cross-site sign-in (403)", 5, { secret = "1234" }, OK, { headers = { origin = "https://evil.example" } }, "login" },
+  { "sign-in let through (303)", 5, { secret = "1234" }, OK, nil, nil },
+}) do
+  post(c[2], c[3], c[4], c[5])
+  eq(ngx.var.corvus_why, c[6], "why on the login page: " .. c[1])
+end
+request({ uri = "/__corvus/login" })
+rules.login_page(5)
+eq(ngx.var.corvus_why, nil, "why on the login page: the form itself (200)")
+for _, c in ipairs({
+  { "cross-site sign-out (403)", { method = "POST", post = "x", headers = { origin = "https://evil.example" } }, "login" },
+  { "sign-out without a form token or an origin (403)", { method = "POST" }, "login" },
+  { "sign-out let through (303)", { method = "POST", post = { csrf = csrf }, cookies = { __corvus_lt = form_nonce } }, nil },
+}) do
+  local o = c[2]
+  o.uri = "/__corvus/logout"
+  request(o)
+  rules.logout(5)
+  eq(ngx.var.corvus_why, c[3], "why on the login page: " .. c[1])
+end
+
 -- ---------------------------------------------------------------- upstream error page
 
 request({ uri = "/" })

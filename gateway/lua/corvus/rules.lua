@@ -1048,6 +1048,8 @@ end
 -- Serves the login page. state: signin | totp | enroll | recovery | signedin | unavailable;
 -- v: page values (ERROR, RETURN, USER, STEP, QR, KEY, RETRY, ENROLLCODE, RECOVERY).
 local function login_view(host_id, lg, state, v, status, cookies)
+  -- an error page (401 / 403 / 429 / 503) is this gateway's answer, not the backend's
+  if (status or 200) >= 400 then set_why("login") end
   local nonce, nc = form_nonce()
   cookies = cookies or {}
   if nc then cookies[#cookies + 1] = nc end
@@ -1111,7 +1113,10 @@ function _M.login_page(host_id)
     ngx.header["Allow"] = "GET, POST"
     return ngx.exit(405)
   end
-  if cross_site() then return deny(403) end
+  if cross_site() then
+    set_why("login")
+    return deny(403)
+  end
   ngx.req.read_body()
   local args = ngx.req.get_post_args(12)
   if type(args) ~= "table" then args = {} end
@@ -1231,7 +1236,10 @@ function _M.logout(host_id)
     ngx.header["Allow"] = "POST"
     return ngx.exit(405)
   end
-  if cross_site() then return deny(403) end
+  if cross_site() then
+    set_why("login")
+    return deny(403)
+  end
   ngx.req.read_body()
   local args = ngx.req.get_post_args(4)
   if type(args) ~= "table" then args = {} end
@@ -1243,7 +1251,10 @@ function _M.logout(host_id)
     local fetch, origin = ngx.var.http_sec_fetch_site, ngx.var.http_origin
     same = fetch == "same-origin" or (fetch == nil and type(origin) == "string" and origin ~= "null")
   end
-  if not same then return deny(403) end
+  if not same then
+    set_why("login")
+    return deny(403)
+  end
   local host = HOSTS[host_id]
   if host and host.login then end_session(host_id, host.login) end
   ngx.header["Set-Cookie"] = login.clear_cookie(ngx.var.scheme == "https")
